@@ -1,81 +1,76 @@
 from flask import Flask, request, jsonify
-import random, string, time
+import random
+import time
 
 app = Flask(__name__)
-stanze = {}
 
-def nuovo_codice():
-    return ''.join(random.choices("ABCDEFGHJKLMNPQRSTUVWXYZ23456789", k=6))
+# Stanze in memoria: { "4832": {"giocatori": [...], "creata": ...} }
+stanze = {}
+posizioni = {}
 
 @app.route("/")
 def home():
-    return "BEHIND YOU SERVER ONLINE"
+    return jsonify({"stato": "online", "gioco": "Behind You", "stanze_attive": len(stanze)})
+
+@app.route("/pos", methods=["POST"])
+def ricevi_pos():
+    try:
+        dati = request.get_json(force=True, silent=True) or {}
+        posizioni["ultimo"] = {"x": dati.get("x", 0), "y": dati.get("y", 0), "time": time.time()}
+        return jsonify({"ok": True})
+    except Exception as e:
+        return jsonify({"ok": False, "errore": str(e)})
 
 @app.route("/crea", methods=["POST"])
-def crea():
-    codice = nuovo_codice()
-    stanze[codice] = {"giocatori": {}, "tasks": 0, "start": False, "creata": time.time()}
-    return jsonify({"codice": codice})
+def crea_stanza():
+    # Crea un codice di 4 cifre che non esiste già
+    while True:
+        codice = str(random.randint(1000, 9999))
+        if codice not in stanze:
+            break
+    stanze[codice] = {
+        "giocatori": [],
+        "creata": time.time(),
+        "iniziata": False
+    }
+    print(f"STANZA CREATA: {codice}")
+    return jsonify({"ok": True, "codice": codice})
 
 @app.route("/unisciti", methods=["POST"])
-def unisciti():
-    d = request.json
-    codice = d.get("codice","").upper()
-    nome = d.get("nome","TU")
+def unisciti_stanza():
+    dati = request.get_json(force=True, silent=True) or {}
+    codice = str(dati.get("codice", "")).strip().upper()
+    nome = dati.get("nome", "Giocatore")
+
     if codice not in stanze:
-        return jsonify({"errore": "Stanza non trovata"}), 404
+        return jsonify({"ok": False, "errore": "Stanza non trovata"}), 404
+
     stanza = stanze[codice]
-    if len(stanza["giocatori"]) >= 4:
-        return jsonify({"errore": "Stanza piena"}), 400
-    pid = ''.join(random.choices("abcdefghijklmnopqrstuvwxyz0123456789", k=8))
-    stanza["giocatori"][pid] = {"nome": nome, "x": 1500, "y": 1000, "vivo": True, "killer": False}
-    return jsonify({"id": pid, "codice": codice})
+    # Aggiungi giocatore se non c'è già
+    if nome not in stanza["giocatori"]:
+        stanza["giocatori"].append(nome)
 
-@app.route("/avvia", methods=["POST"])
-def avvia():
-    d = request.json
-    codice = d.get("codice","").upper()
-    if codice not in stanze: return jsonify({"errore":"no"}),404
-    stanza = stanze[codice]
-    giocatori = list(stanza["giocatori"].keys())
-    if len(giocatori) < 2:
-        return jsonify({"errore":"Servono almeno 2 giocatori"}),400
-    killer_id = random.choice(giocatori)
-    for pid in giocatori:
-        stanza["giocatori"][pid]["killer"] = (pid == killer_id)
-        stanza["giocatori"][pid]["vivo"] = True
-    stanza["start"] = True
-    stanza["tasks"] = 0
-    return jsonify({"ok": True, "killer": killer_id})
+    return jsonify({"ok": True, "codice": codice, "giocatori": stanza["giocatori"]})
 
-@app.route("/stato", methods=["GET"])
-def stato():
-    codice = request.args.get("codice","").upper()
-    if codice not in stanze: return jsonify({"errore":"no"}),404
-    return jsonify(stanze[codice])
+@app.route("/stanza/<codice>", methods=["GET"])
+def info_stanza(codice):
+    codice = str(codice).strip().upper()
+    if codice not in stanze:
+        return jsonify({"ok": False, "errore": "Stanza non trovata"}), 404
+    return jsonify({"ok": True, "codice": codice, "giocatori": stanze[codice]["giocatori"], "iniziata": stanze[codice]["iniziata"]})
 
-@app.route("/muovi", methods=["POST"])
-def muovi():
-    d = request.json
-    codice = d.get("codice","").upper()
-    pid = d.get("id")
-    if codice not in stanze or pid not in stanze[codice]["giocatori"]:
-        return jsonify({"errore":"no"}),404
-    g = stanze[codice]["giocatori"][pid]
-    g["x"] = d.get("x", g["x"])
-    g["y"] = d.get("y", g["y"])
-    if "vivo" in d: g["vivo"] = d["vivo"]
-    if "tasks" in d: stanze[codice]["tasks"] = d["tasks"]
+@app.route("/inizia", methods=["POST"])
+def inizia():
+    dati = request.get_json(force=True, silent=True) or {}
+    codice = str(dati.get("codice", "")).strip().upper()
+    if codice not in stanze:
+        return jsonify({"ok": False}), 404
+    stanze[codice]["iniziata"] = True
     return jsonify({"ok": True})
 
-@app.route("/uccidi", methods=["POST"])
-def uccidi():
-    d = request.json
-    codice = d.get("codice","").upper()
-    vittima = d.get("vittima")
-    if codice in stanze and vittima in stanze[codice]["giocatori"]:
-        stanze[codice]["giocatori"][vittima]["vivo"] = False
-    return jsonify({"ok": True})
+@app.route("/posizioni", methods=["GET"])
+def tutte_pos():
+    return jsonify(posizioni)
 
 if __name__ == "__main__":
     app.run(host="0.0.0.0", port=10000)
